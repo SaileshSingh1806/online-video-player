@@ -315,6 +315,7 @@
   var SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2];
   var rowBtns = [playBtn, backBtn, fwdBtn, muteBtn, volDown, volUp, speedBtn, fsBtn];
   var hls = null, hideTimer = null, toastTimer = null, hovering = false, mode = "none"; // none | video | embed
+  var wantFs = false; // set when a link auto-loads from ?url= and full screen must wait for the first key press or tap
 
   var ICON = {
     play: '<svg width="28" height="28" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>',
@@ -464,17 +465,32 @@
     var i = SPEEDS.indexOf(video.playbackRate);
     video.playbackRate = SPEEDS[(i + 1) % SPEEDS.length];
   }
-  function fullscreen() {
-    var fsEl = document.fullscreenElement || document.webkitFullscreenElement;
-    if (fsEl) { (document.exitFullscreen || document.webkitExitFullscreen).call(document); return; }
+  function isFs() { return !!(document.fullscreenElement || document.webkitFullscreenElement); }
+  function enterFullscreen() {
+    if (isFs()) return;
     var req = player.requestFullscreen || player.webkitRequestFullscreen;
     if (req) {
       var r = req.call(player);
       if (r && r.catch) r.catch(function () {});
-    } else if (video.webkitEnterFullscreen) {
-      video.webkitEnterFullscreen();
+    } else if (video.webkitEnterFullscreen && mode === "video") {
+      // iPhone: the native player goes full screen (and landscape) on its own
+      try { video.webkitEnterFullscreen(); } catch (e) {}
     }
   }
+  function fullscreen() {
+    if (isFs()) { (document.exitFullscreen || document.webkitExitFullscreen).call(document); return; }
+    enterFullscreen();
+  }
+  // Phones: rotate to landscape while in full screen, release when leaving.
+  function onFsChange() {
+    try {
+      if (!screen.orientation) return;
+      if (isFs()) { if (screen.orientation.lock) screen.orientation.lock("landscape").catch(function () {}); }
+      else if (screen.orientation.unlock) { screen.orientation.unlock(); }
+    } catch (e) {}
+  }
+  document.addEventListener("fullscreenchange", onFsChange);
+  document.addEventListener("webkitfullscreenchange", onFsChange);
 
   function updatePlayIcon() {
     var label = video.ended ? "Replay" : (video.paused ? "Play" : "Pause");
@@ -530,7 +546,13 @@
   });
 
   /* ---------- Buttons and mouse ---------- */
-  form.addEventListener("submit", function (e) { e.preventDefault(); urlInput.blur(); load(urlInput.value.trim()); });
+  form.addEventListener("submit", function (e) {
+    e.preventDefault();
+    urlInput.blur();
+    load(urlInput.value.trim());
+    // Pressing Play counts as a user action, so full screen is allowed right here.
+    if (mode !== "none") { wantFs = false; enterFullscreen(); }
+  });
   bigplay.addEventListener("click", toggle);
   video.addEventListener("click", toggle);
   video.addEventListener("dblclick", fullscreen);
@@ -575,6 +597,11 @@
     var t = e.target, k = e.key, c = e.keyCode;
     var isMedia = k === "MediaPlayPause" || k === "MediaPlay" || k === "MediaPause" || c === 415 || c === 19 || c === 10252;
     if (t === urlInput && !isMedia) return;
+    if (wantFs && mode !== "none" && !isFs() && k !== "Escape" && !isBackKey(e)) {
+      wantFs = false;
+      enterFullscreen();
+      if (k === "Enter" || k === " ") { e.preventDefault(); return; } // this press only opens full screen
+    }
     if (mode !== "video") return;
 
     if (isBackKey(e) && controls.contains(t)) { e.preventDefault(); player.focus({ preventScroll: true }); showUi(); return; }
@@ -609,9 +636,13 @@
   updatePlayIcon();
   updateVolume();
   var param = new URLSearchParams(location.search).get("url");
+  player.addEventListener("pointerdown", function () {
+    if (wantFs && mode !== "none") { wantFs = false; enterFullscreen(); }
+  }, true);
   if (param) {
     urlInput.value = param;
     load(param);
+    wantFs = mode !== "none";
   } else {
     try { var last = localStorage.getItem("linkplayer:last"); if (last) urlInput.value = last; } catch (e) {}
   }
