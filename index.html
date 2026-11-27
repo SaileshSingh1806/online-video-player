@@ -1,0 +1,621 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Link Player</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
+<style>
+  /* Layout: centered 16:9 stage under a URL bar, help cards below.
+     Designed dark-first for living-room screens, with large focus rings for TV remotes. */
+  :root {
+    --bg: #0d1015;
+    --panel: #151a22;
+    --panel-2: #1c232d;
+    --line: #262e3a;
+    --fg: #eef1f5;
+    --muted: #9aa5b4;
+    --accent: #3d8bff;
+    --accent-fg: #ffffff;
+    --danger: #ff7b7b;
+    --stage: #000000;
+    --radius: 14px;
+    --font: Inter, system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    color-scheme: dark;
+  }
+  html { font-size: 16px; }
+  @media (min-width: 1280px) { html { font-size: 18px; } }
+  @media (min-width: 1800px) { html { font-size: 22px; } }
+
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--fg);
+    font-family: var(--font);
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+  }
+  .app {
+    max-width: 1600px;
+    margin: 0 auto;
+    padding: max(16px, 3vw);
+    display: flex;
+    flex-direction: column;
+    gap: 1.1rem;
+  }
+
+  /* Header */
+  .brand { display: flex; align-items: center; gap: 0.85rem; }
+  .logo {
+    width: 2.6rem; height: 2.6rem; border-radius: 12px;
+    background: var(--accent); color: var(--accent-fg);
+    display: grid; place-items: center; flex: none;
+  }
+  h1 { margin: 0; font-size: 1.3rem; font-weight: 700; letter-spacing: -0.01em; }
+  .tag { margin: 0; color: var(--muted); font-size: 0.9rem; }
+
+  /* URL bar */
+  .bar { display: flex; gap: 0.6rem; }
+  .bar input {
+    flex: 1; min-width: 0;
+    height: 3.2rem; padding: 0 1rem;
+    font: inherit; font-size: 1rem; color: var(--fg);
+    background: var(--panel); border: 1px solid var(--line); border-radius: 12px;
+  }
+  .bar input::placeholder { color: #6f7a89; }
+  .btn {
+    height: 3.2rem; padding: 0 1.6rem;
+    font: inherit; font-size: 1rem; font-weight: 600; cursor: pointer;
+    color: var(--accent-fg); background: var(--accent);
+    border: 0; border-radius: 12px;
+  }
+  .btn:hover { filter: brightness(1.1); }
+  .msg { margin: 0; min-height: 1.4em; font-size: 0.92rem; color: var(--muted); }
+  .msg.error { color: var(--danger); }
+
+  /* Focus: strong ring so it is visible from across a room */
+  input:focus-visible, button:focus-visible, .player:focus-visible {
+    outline: 3px solid #ffffff;
+    outline-offset: 2px;
+    box-shadow: 0 0 0 6px var(--accent);
+  }
+  .player:focus-visible { outline-offset: -3px; box-shadow: none; }
+
+  /* Player */
+  .player {
+    position: relative;
+    width: min(100%, calc((100vh - 14rem) * 16 / 9));
+    min-width: min(100%, 320px);
+    margin-inline: auto;
+    aspect-ratio: 16 / 9;
+    background: var(--stage);
+    border-radius: var(--radius);
+    overflow: hidden;
+    border: 1px solid var(--line);
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  .player:fullscreen, .player:-webkit-full-screen {
+    width: 100%; height: 100%; aspect-ratio: auto; border-radius: 0; border: 0;
+  }
+  .player video, .player iframe {
+    position: absolute; inset: 0; width: 100%; height: 100%;
+    border: 0; background: #000; object-fit: contain;
+  }
+  .player.hide-ui { cursor: none; }
+
+  .empty {
+    position: absolute; inset: 0;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: 0.5rem; padding: 1.5rem; text-align: center; color: var(--muted);
+    background: radial-gradient(ellipse at center, #141a23 0%, #0a0d12 70%);
+  }
+  .empty svg { opacity: 0.55; }
+  .empty strong { color: var(--fg); font-size: 1.1rem; font-weight: 600; }
+  .empty span { font-size: 0.92rem; max-width: 34ch; }
+
+  .spinner {
+    position: absolute; top: 50%; left: 50%; width: 3.2rem; height: 3.2rem;
+    margin: -1.6rem 0 0 -1.6rem; border-radius: 50%;
+    border: 4px solid rgba(255,255,255,0.25); border-top-color: #fff;
+    animation: spin 0.9s linear infinite; pointer-events: none;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce) { .spinner { animation-duration: 3s; } }
+
+  .toast {
+    position: absolute; top: 1rem; left: 50%; transform: translateX(-50%);
+    padding: 0.45rem 1rem; border-radius: 999px;
+    background: rgba(0,0,0,0.72); color: #fff; font-size: 0.95rem; font-weight: 600;
+    opacity: 0; transition: opacity 0.2s ease; pointer-events: none; white-space: nowrap;
+  }
+  .toast.on { opacity: 1; }
+
+  .bigplay {
+    position: absolute; inset: 0; width: 100%; height: 100%;
+    display: grid; place-items: center; padding: 0; border: 0;
+    background: transparent; cursor: pointer;
+  }
+  .bigplay span {
+    width: 5rem; height: 5rem; border-radius: 50%;
+    background: rgba(0,0,0,0.6); border: 2px solid rgba(255,255,255,0.85);
+    display: grid; place-items: center; color: #fff;
+    transition: transform 0.15s ease;
+  }
+  .bigplay:hover span { transform: scale(1.07); }
+
+  /* Controls */
+  .controls {
+    position: absolute; left: 0; right: 0; bottom: 0;
+    padding: 3rem 1rem 0.8rem;
+    background: linear-gradient(to top, rgba(0,0,0,0.88), rgba(0,0,0,0));
+    color: #fff; display: flex; flex-direction: column; gap: 0.2rem;
+    transition: opacity 0.2s ease;
+  }
+  .player.hide-ui .controls { opacity: 0; pointer-events: none; }
+  .seekrow { display: flex; align-items: center; gap: 0.75rem; }
+  .time { font-size: 0.85rem; font-variant-numeric: tabular-nums; min-width: 3.4rem; text-align: center; }
+  .btnrow { display: flex; align-items: center; gap: 0.2rem; flex-wrap: wrap; }
+  .spacer { flex: 1; }
+  .ctl {
+    min-width: 3rem; height: 3rem; padding: 0 0.6rem;
+    display: inline-grid; place-items: center;
+    color: #fff; background: transparent; border: 0; border-radius: 10px;
+    font: inherit; font-size: 0.95rem; font-weight: 600; cursor: pointer;
+  }
+  .ctl:hover { background: rgba(255,255,255,0.16); }
+  .vol { font-size: 0.85rem; font-variant-numeric: tabular-nums; min-width: 3rem; text-align: center; }
+
+  input[type="range"] {
+    -webkit-appearance: none; appearance: none;
+    flex: 1; min-width: 0; height: 1.8rem; margin: 0; cursor: pointer;
+    background: transparent; --p: 0%;
+  }
+  input[type="range"]::-webkit-slider-runnable-track {
+    height: 6px; border-radius: 3px;
+    background: linear-gradient(to right, var(--accent) var(--p), rgba(255,255,255,0.28) var(--p));
+  }
+  input[type="range"]::-moz-range-track {
+    height: 6px; border-radius: 3px;
+    background: linear-gradient(to right, var(--accent) var(--p), rgba(255,255,255,0.28) var(--p));
+  }
+  input[type="range"]::-webkit-slider-thumb {
+    -webkit-appearance: none; width: 18px; height: 18px; margin-top: -6px;
+    border-radius: 50%; background: #fff; border: 0;
+  }
+  input[type="range"]::-moz-range-thumb { width: 18px; height: 18px; border-radius: 50%; background: #fff; border: 0; }
+  input[type="range"]:disabled { opacity: 0.45; cursor: default; }
+
+  /* Help cards */
+  .help { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 1rem; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 1.1rem 1.25rem; }
+  .card h2 { margin: 0 0 0.6rem; font-size: 1rem; font-weight: 600; }
+  .card p, .card li { color: var(--muted); font-size: 0.92rem; margin: 0; }
+  .card ul { margin: 0; padding-left: 1.1rem; display: grid; gap: 0.3rem; }
+  .keys { display: grid; grid-template-columns: auto 1fr; gap: 0.4rem 0.9rem; margin: 0; align-items: center; }
+  .keys dt { margin: 0; }
+  .keys dd { margin: 0; color: var(--muted); font-size: 0.92rem; }
+  kbd {
+    display: inline-block; min-width: 1.7rem; padding: 0.05rem 0.45rem; text-align: center;
+    font: inherit; font-size: 0.8rem; font-weight: 600; color: var(--fg);
+    background: var(--panel-2); border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 6px;
+  }
+
+  @media (max-width: 560px) {
+    .bar { flex-wrap: wrap; }
+    .btn { flex: 1 1 100%; }
+    .ctl { min-width: 2.6rem; height: 2.6rem; padding: 0 0.3rem; }
+    .vol, #volDown, #volUp { display: none; }
+    .controls { padding: 2rem 0.6rem 0.5rem; }
+  }
+</style>
+</head>
+<body>
+<main class="app">
+  <header class="brand">
+    <span class="logo" aria-hidden="true">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
+    </span>
+    <div>
+      <h1>Link Player</h1>
+      <p class="tag">Paste a video link and press Play.</p>
+    </div>
+  </header>
+
+  <form id="form" class="bar" autocomplete="off">
+    <input id="url" type="url" inputmode="url" required placeholder="Paste a video link (.mp4, .webm, .m3u8, YouTube or Vimeo)" aria-label="Video link">
+    <button class="btn" id="go" type="submit">Play</button>
+  </form>
+  <p id="msg" class="msg" role="status" aria-live="polite"></p>
+
+  <section id="player" class="player" tabindex="0" aria-label="Video player">
+    <div id="empty" class="empty">
+      <svg width="64" height="64" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="M10 9.5v5l4.5-2.5z" fill="currentColor"/></svg>
+      <strong>No video loaded</strong>
+      <span>Paste a link in the box above and press Play to start watching.</span>
+    </div>
+    <video id="video" playsinline hidden></video>
+    <div id="embedHost"></div>
+    <div id="spinner" class="spinner" hidden></div>
+    <div id="toast" class="toast" role="status"></div>
+    <button id="bigplay" class="bigplay" type="button" tabindex="-1" aria-label="Play" hidden>
+      <span><svg width="34" height="34" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg></span>
+    </button>
+
+    <div id="controls" class="controls" hidden>
+      <div class="seekrow">
+        <span class="time" id="cur">0:00</span>
+        <input id="seek" type="range" min="0" max="1000" step="1" value="0" aria-label="Seek">
+        <span class="time" id="dur">0:00</span>
+      </div>
+      <div class="btnrow">
+        <button class="ctl" id="playBtn" type="button" aria-label="Play" title="Play / Pause"></button>
+        <button class="ctl" id="backBtn" type="button" aria-label="Back 10 seconds" title="Back 10 seconds">
+          <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/><text x="12" y="15.5" text-anchor="middle" font-size="7.5" font-weight="700" stroke="none" fill="currentColor" font-family="Inter,Arial,sans-serif">10</text></svg>
+        </button>
+        <button class="ctl" id="fwdBtn" type="button" aria-label="Forward 10 seconds" title="Forward 10 seconds">
+          <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-3-6.7"/><path d="M21 4v5h-5"/><text x="12" y="15.5" text-anchor="middle" font-size="7.5" font-weight="700" stroke="none" fill="currentColor" font-family="Inter,Arial,sans-serif">10</text></svg>
+        </button>
+        <button class="ctl" id="muteBtn" type="button" aria-label="Mute" title="Mute"></button>
+        <button class="ctl" id="volDown" type="button" aria-label="Volume down" title="Volume down">&minus;</button>
+        <span class="vol" id="volText" aria-live="off">100%</span>
+        <button class="ctl" id="volUp" type="button" aria-label="Volume up" title="Volume up">+</button>
+        <span class="spacer"></span>
+        <button class="ctl" id="speedBtn" type="button" aria-label="Playback speed" title="Playback speed">1x</button>
+        <button class="ctl" id="fsBtn" type="button" aria-label="Fullscreen" title="Fullscreen">
+          <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H3v5M16 3h5v5M8 21H3v-5M16 21h5v-5"/></svg>
+        </button>
+      </div>
+    </div>
+  </section>
+
+  <section class="help" aria-label="Help">
+    <div class="card">
+      <h2>Supported links</h2>
+      <ul>
+        <li>Direct video files: .mp4, .webm, .ogg</li>
+        <li>Streams: .m3u8 (HLS)</li>
+        <li>YouTube and Vimeo links (they use their own player controls)</li>
+        <li>Some websites block playback on other pages. If a link will not play, try a direct .mp4 link.</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h2>Remote and keyboard</h2>
+      <dl class="keys">
+        <dt><kbd>OK</kbd> <kbd>Space</kbd></dt><dd>Play / Pause</dd>
+        <dt><kbd>&larr;</kbd> <kbd>&rarr;</kbd></dt><dd>Rewind / Forward 10 seconds</dd>
+        <dt><kbd>&uarr;</kbd> <kbd>&darr;</kbd></dt><dd>Open the control bar</dd>
+        <dt><kbd>M</kbd></dt><dd>Mute</dd>
+        <dt><kbd>F</kbd></dt><dd>Fullscreen</dd>
+        <dt><kbd>Back</kbd></dt><dd>Close the control bar</dd>
+      </dl>
+    </div>
+    <div class="card">
+      <h2>Using it on a TV</h2>
+      <p>Typing a long link with a remote is slow. Open this page with the link already in the address, for example <strong>?url=YOUR_VIDEO_LINK</strong> at the end of the page address, and the video loads automatically.</p>
+    </div>
+  </section>
+</main>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/hls.js/1.5.13/hls.min.js"></script>
+<script>
+(function () {
+  var $ = function (id) { return document.getElementById(id); };
+  var form = $("form"), urlInput = $("url"), msg = $("msg");
+  var player = $("player"), video = $("video"), empty = $("empty"), embedHost = $("embedHost");
+  var spinner = $("spinner"), toastEl = $("toast"), bigplay = $("bigplay"), controls = $("controls");
+  var seek = $("seek"), cur = $("cur"), dur = $("dur");
+  var playBtn = $("playBtn"), backBtn = $("backBtn"), fwdBtn = $("fwdBtn"), muteBtn = $("muteBtn");
+  var volDown = $("volDown"), volUp = $("volUp"), volText = $("volText"), speedBtn = $("speedBtn"), fsBtn = $("fsBtn");
+
+  var SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2];
+  var rowBtns = [playBtn, backBtn, fwdBtn, muteBtn, volDown, volUp, speedBtn, fsBtn];
+  var hls = null, hideTimer = null, toastTimer = null, hovering = false, mode = "none"; // none | video | embed
+
+  var ICON = {
+    play: '<svg width="28" height="28" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>',
+    pause: '<svg width="28" height="28" viewBox="0 0 24 24" fill="currentColor"><path d="M6 5h4v14H6zM14 5h4v14h-4z"/></svg>',
+    replay: '<svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/></svg>',
+    vol: '<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6 9H2v6h4l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M19 5a10 10 0 0 1 0 14"/></svg>',
+    mute: '<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6 9H2v6h4l5 4z"/><path d="M22 9l-6 6M16 9l6 6"/></svg>'
+  };
+
+  function setMsg(text, isError) { msg.textContent = text || ""; msg.className = "msg" + (isError ? " error" : ""); }
+  function fmt(s) {
+    if (!isFinite(s) || s < 0) return "0:00";
+    s = Math.floor(s);
+    var h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), r = s % 60;
+    var p = function (n) { return n < 10 ? "0" + n : "" + n; };
+    return h ? h + ":" + p(m) + ":" + p(r) : m + ":" + p(r);
+  }
+  function toast(text) {
+    toastEl.textContent = text;
+    toastEl.classList.add("on");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { toastEl.classList.remove("on"); }, 1100);
+  }
+
+  /* ---------- Loading ---------- */
+  function reset() {
+    if (hls) { hls.destroy(); hls = null; }
+    video.pause();
+    video.removeAttribute("src");
+    video.load();
+    video.hidden = true;
+    embedHost.innerHTML = "";
+    controls.hidden = true;
+    bigplay.hidden = true;
+    spinner.hidden = true;
+    empty.hidden = false;
+    player.classList.remove("hide-ui");
+    mode = "none";
+  }
+
+  function youtubeId(u) {
+    var host = u.hostname.replace(/^www\./, "");
+    if (host === "youtu.be") return u.pathname.slice(1).split("/")[0];
+    if (host === "youtube.com" || host === "m.youtube.com") {
+      if (u.pathname === "/watch") return u.searchParams.get("v");
+      var m = u.pathname.match(/^\/(embed|shorts|live)\/([\w-]{6,})/);
+      if (m) return m[2];
+    }
+    return null;
+  }
+  function vimeoId(u) {
+    if (u.hostname.replace(/^www\./, "") !== "vimeo.com") return null;
+    var m = u.pathname.match(/\/(\d+)/);
+    return m ? m[1] : null;
+  }
+
+  function embed(src) {
+    mode = "embed";
+    var f = document.createElement("iframe");
+    f.src = src;
+    f.allow = "autoplay; encrypted-media; picture-in-picture; fullscreen";
+    f.allowFullscreen = true;
+    f.title = "Embedded video";
+    embedHost.appendChild(f);
+    empty.hidden = true;
+    setMsg("This link uses its own player controls.");
+  }
+
+  function startPlay() {
+    var p = video.play();
+    if (p && p.catch) p.catch(function () { bigplay.hidden = false; });
+  }
+
+  function load(raw) {
+    reset();
+    var u;
+    try { u = new URL(raw); } catch (e) { setMsg("That does not look like a valid link.", true); return; }
+    if (u.protocol !== "http:" && u.protocol !== "https:") { setMsg("Only http and https links are supported.", true); return; }
+    setMsg("");
+    try { localStorage.setItem("linkplayer:last", raw); } catch (e) {}
+
+    var yt = youtubeId(u), vm = vimeoId(u);
+    if (yt) { embed("https://www.youtube.com/embed/" + yt + "?autoplay=1&rel=0&playsinline=1"); return; }
+    if (vm) { embed("https://player.vimeo.com/video/" + vm + "?autoplay=1"); return; }
+
+    mode = "video";
+    empty.hidden = true;
+    video.hidden = false;
+    controls.hidden = false;
+    spinner.hidden = false;
+    var isHls = /\.m3u8(\?|$)/i.test(u.pathname + u.search);
+    if (isHls && window.Hls && window.Hls.isSupported()) {
+      hls = new window.Hls();
+      hls.loadSource(raw);
+      hls.attachMedia(video);
+      hls.on(window.Hls.Events.ERROR, function (_, d) {
+        if (d.fatal) { spinner.hidden = true; setMsg("This stream could not be loaded. Check the link and try again.", true); }
+      });
+    } else {
+      video.src = raw;
+    }
+    updatePlayIcon();
+    updateVolume();
+    refresh();
+    startPlay();
+    player.focus({ preventScroll: true });
+    showUi();
+  }
+
+  /* ---------- Time and seek ---------- */
+  function hasDuration() { return isFinite(video.duration) && video.duration > 0; }
+  function canSeek() {
+    try { return hasDuration() && video.seekable.length > 0; } catch (e) { return false; }
+  }
+  function refresh() {
+    var pct = 0;
+    if (hasDuration()) {
+      pct = (video.currentTime / video.duration) * 100;
+      seek.value = Math.round(pct * 10);
+      dur.textContent = fmt(video.duration);
+    } else {
+      seek.value = 0;
+      dur.textContent = hls ? "Live" : "--:--";
+    }
+    cur.textContent = fmt(video.currentTime);
+    seek.style.setProperty("--p", pct + "%");
+    seek.disabled = !canSeek();
+  }
+  function skip(delta) {
+    if (mode !== "video" || !canSeek()) { toast("Seeking is not available for this video"); return; }
+    video.currentTime = Math.max(0, Math.min(video.duration, video.currentTime + delta));
+    toast((delta > 0 ? "+" : "") + delta + "s");
+  }
+
+  /* ---------- Actions ---------- */
+  function toggle() {
+    if (mode !== "video") return;
+    if (video.ended) { video.currentTime = 0; }
+    if (video.paused) startPlay(); else video.pause();
+  }
+  function changeVolume(delta) {
+    video.muted = false;
+    video.volume = Math.max(0, Math.min(1, Math.round((video.volume + delta) * 100) / 100));
+    toast("Volume " + Math.round(video.volume * 100) + "%");
+  }
+  function cycleSpeed() {
+    var i = SPEEDS.indexOf(video.playbackRate);
+    video.playbackRate = SPEEDS[(i + 1) % SPEEDS.length];
+  }
+  function fullscreen() {
+    var fsEl = document.fullscreenElement || document.webkitFullscreenElement;
+    if (fsEl) { (document.exitFullscreen || document.webkitExitFullscreen).call(document); return; }
+    var req = player.requestFullscreen || player.webkitRequestFullscreen;
+    if (req) {
+      var r = req.call(player);
+      if (r && r.catch) r.catch(function () {});
+    } else if (video.webkitEnterFullscreen) {
+      video.webkitEnterFullscreen();
+    }
+  }
+
+  function updatePlayIcon() {
+    var label = video.ended ? "Replay" : (video.paused ? "Play" : "Pause");
+    playBtn.innerHTML = video.ended ? ICON.replay : (video.paused ? ICON.play : ICON.pause);
+    playBtn.setAttribute("aria-label", label);
+    bigplay.setAttribute("aria-label", label);
+  }
+  function updateVolume() {
+    var v = video.muted ? 0 : Math.round(video.volume * 100);
+    volText.textContent = v + "%";
+    muteBtn.innerHTML = (video.muted || video.volume === 0) ? ICON.mute : ICON.vol;
+    muteBtn.setAttribute("aria-label", video.muted ? "Unmute" : "Mute");
+  }
+
+  /* ---------- Control bar visibility ---------- */
+  function showUi() {
+    player.classList.remove("hide-ui");
+    clearTimeout(hideTimer);
+    if (mode === "video" && !video.paused) {
+      hideTimer = setTimeout(function () {
+        if (hovering || video.paused) return;
+        if (controls.contains(document.activeElement)) player.focus({ preventScroll: true });
+        player.classList.add("hide-ui");
+      }, 3500);
+    }
+  }
+  player.addEventListener("mousemove", showUi);
+  player.addEventListener("touchstart", showUi, { passive: true });
+  controls.addEventListener("mouseenter", function () { hovering = true; });
+  controls.addEventListener("mouseleave", function () { hovering = false; showUi(); });
+
+  /* ---------- Video events ---------- */
+  video.addEventListener("play", function () { bigplay.hidden = true; updatePlayIcon(); showUi(); });
+  video.addEventListener("pause", function () { if (mode === "video") bigplay.hidden = false; updatePlayIcon(); showUi(); });
+  video.addEventListener("ended", function () { bigplay.hidden = false; updatePlayIcon(); showUi(); });
+  video.addEventListener("waiting", function () { spinner.hidden = false; });
+  video.addEventListener("seeking", function () { spinner.hidden = false; });
+  ["playing", "canplay", "seeked", "pause"].forEach(function (ev) {
+    video.addEventListener(ev, function () { spinner.hidden = true; });
+  });
+  ["timeupdate", "loadedmetadata", "durationchange", "progress"].forEach(function (ev) {
+    video.addEventListener(ev, refresh);
+  });
+  video.addEventListener("volumechange", updateVolume);
+  video.addEventListener("ratechange", function () {
+    speedBtn.textContent = video.playbackRate + "x";
+    toast("Speed " + video.playbackRate + "x");
+  });
+  video.addEventListener("error", function () {
+    if (!video.getAttribute("src") && !hls) return;
+    spinner.hidden = true;
+    setMsg("This video cannot be played. Make sure the link is a direct video file (.mp4, .webm) and has not expired.", true);
+  });
+
+  /* ---------- Buttons and mouse ---------- */
+  form.addEventListener("submit", function (e) { e.preventDefault(); urlInput.blur(); load(urlInput.value.trim()); });
+  bigplay.addEventListener("click", toggle);
+  video.addEventListener("click", toggle);
+  video.addEventListener("dblclick", fullscreen);
+  playBtn.addEventListener("click", toggle);
+  backBtn.addEventListener("click", function () { skip(-10); });
+  fwdBtn.addEventListener("click", function () { skip(10); });
+  muteBtn.addEventListener("click", function () { video.muted = !video.muted; });
+  volDown.addEventListener("click", function () { changeVolume(-0.1); });
+  volUp.addEventListener("click", function () { changeVolume(0.1); });
+  speedBtn.addEventListener("click", cycleSpeed);
+  fsBtn.addEventListener("click", fullscreen);
+  seek.addEventListener("input", function () {
+    if (canSeek()) video.currentTime = (seek.value / 1000) * video.duration;
+  });
+
+  /* ---------- Remote control and keyboard ---------- */
+  // Inside the control bar: left/right move between buttons, up/down move between rows.
+  controls.addEventListener("keydown", function (e) {
+    var t = e.target, k = e.key;
+    if (k === "ArrowLeft" || k === "ArrowRight") {
+      e.preventDefault(); e.stopPropagation();
+      if (t === seek) { skip(k === "ArrowLeft" ? -10 : 10); }
+      else {
+        var i = rowBtns.indexOf(t), n = i + (k === "ArrowLeft" ? -1 : 1);
+        if (i > -1 && n >= 0 && n < rowBtns.length) rowBtns[n].focus();
+      }
+    } else if (k === "ArrowUp") {
+      e.preventDefault(); e.stopPropagation();
+      if (t === seek) player.focus({ preventScroll: true }); else seek.focus();
+    } else if (k === "ArrowDown") {
+      e.preventDefault(); e.stopPropagation();
+      if (t === seek) playBtn.focus();
+    }
+    showUi();
+  });
+
+  function isBackKey(e) {
+    return e.key === "Escape" || e.key === "BrowserBack" || e.keyCode === 10009 || e.keyCode === 461;
+  }
+
+  document.addEventListener("keydown", function (e) {
+    var t = e.target, k = e.key, c = e.keyCode;
+    var isMedia = k === "MediaPlayPause" || k === "MediaPlay" || k === "MediaPause" || c === 415 || c === 19 || c === 10252;
+    if (t === urlInput && !isMedia) return;
+    if (mode !== "video") return;
+
+    if (isBackKey(e) && controls.contains(t)) { e.preventDefault(); player.focus({ preventScroll: true }); showUi(); return; }
+
+    if (isMedia) {
+      e.preventDefault();
+      if (k === "MediaPlay" || c === 415) startPlay();
+      else if (k === "MediaPause" || c === 19) video.pause();
+      else toggle();
+      showUi();
+      return;
+    }
+    if (k === "MediaFastForward" || c === 417) { e.preventDefault(); skip(30); showUi(); return; }
+    if (k === "MediaRewind" || c === 412) { e.preventDefault(); skip(-30); showUi(); return; }
+
+    var onPlayer = t === document.body || t === document.documentElement || t === player || t === video;
+    if (!onPlayer) return;
+
+    if (k === " " || k === "Enter" || k === "k") { e.preventDefault(); toggle(); }
+    else if (k === "ArrowLeft") { e.preventDefault(); skip(-10); }
+    else if (k === "ArrowRight") { e.preventDefault(); skip(10); }
+    else if (k === "ArrowDown") { e.preventDefault(); playBtn.focus(); }
+    else if (k === "ArrowUp") { e.preventDefault(); seek.focus(); }
+    else if (k === "m" || k === "M") { video.muted = !video.muted; toast(video.muted ? "Muted" : "Sound on"); }
+    else if (k === "f" || k === "F") { fullscreen(); }
+    else if (k === "+" || k === "=") { changeVolume(0.1); }
+    else if (k === "-") { changeVolume(-0.1); }
+    showUi();
+  });
+
+  /* ---------- Start ---------- */
+  updatePlayIcon();
+  updateVolume();
+  var param = new URLSearchParams(location.search).get("url");
+  if (param) {
+    urlInput.value = param;
+    load(param);
+  } else {
+    try { var last = localStorage.getItem("linkplayer:last"); if (last) urlInput.value = last; } catch (e) {}
+  }
+})();
+</script>
+</body>
+</html>
