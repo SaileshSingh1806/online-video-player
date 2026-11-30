@@ -281,8 +281,8 @@
       <ul>
         <li>Direct video files: .mp4, .webm, .ogg</li>
         <li>Streams: .m3u8 (HLS)</li>
-        <li>YouTube, Vimeo and Google Drive links (they use their own player controls)</li>
-        <li>For Google Drive, set sharing to "Anyone with the link" first.</li>
+        <li>Google Drive links. Set sharing to "Anyone with the link" first. Small and medium files play with these controls. If a file cannot play directly, Drive's own player opens instead.</li>
+        <li>YouTube and Vimeo links (they use their own player controls)</li>
         <li>Some websites block playback on other pages. If a link will not play, try a direct .mp4 link.</li>
       </ul>
     </div>
@@ -354,7 +354,18 @@
   }
 
   /* ---------- Loading ---------- */
+  var driveId_ = null, driveTimer = null;
+  function driveFallback() {
+    var id = driveId_;
+    if (!id) return false;
+    reset();
+    embed("https://drive.google.com/file/d/" + id + "/preview",
+      "This Drive file could not be played directly, so Drive's own player is used. Make sure sharing is set to \"Anyone with the link\".");
+    return true;
+  }
   function reset() {
+    driveId_ = null;
+    clearTimeout(driveTimer);
     if (hls) { hls.destroy(); hls = null; }
     video.pause();
     video.removeAttribute("src");
@@ -417,7 +428,12 @@
     try { localStorage.setItem("linkplayer:last", raw); } catch (e) {}
 
     var yt = youtubeId(u), vm = vimeoId(u), gd = driveId(u);
-    if (gd) { embed("https://drive.google.com/file/d/" + gd + "/preview", "Google Drive uses its own player. The file must be shared as \"Anyone with the link\"."); return; }
+    // Google Drive: try the direct file first (our own player and controls), fall back to Drive's player.
+    if (gd) {
+      driveId_ = gd;
+      driveTimer = setTimeout(function () { if (video.readyState < 1) driveFallback(); }, 15000);
+      setMsg("Loading from Google Drive...");
+    }
     if (yt) { embed("https://www.youtube.com/embed/" + yt + "?autoplay=1&rel=0&playsinline=1"); return; }
     if (vm) { embed("https://player.vimeo.com/video/" + vm + "?autoplay=1"); return; }
 
@@ -436,6 +452,9 @@
       hls.on(window.Hls.Events.ERROR, function (_, d) {
         if (d.fatal) { spinner.hidden = true; setMsg("This stream could not be loaded. Check the link and try again.", true); }
       });
+    } else if (gd) {
+      video.referrerPolicy = "no-referrer";
+      video.src = "https://drive.usercontent.google.com/download?id=" + encodeURIComponent(gd) + "&export=download&confirm=t";
     } else {
       video.src = raw;
     }
@@ -576,6 +595,7 @@
   });
   video.addEventListener("error", function () {
     if (!video.getAttribute("src") && !hls) return;
+    if (driveFallback()) return;
     spinner.hidden = true;
     setMsg("This video cannot be played. Make sure the link is a direct video file (.mp4, .webm) and has not expired.", true);
   });
